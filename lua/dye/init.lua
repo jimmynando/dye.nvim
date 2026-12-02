@@ -13,11 +13,26 @@ local function notify(msg, level)
   vim.notify("dye.nvim: " .. msg, level or vim.log.levels.INFO)
 end
 
--- Apply a colorscheme. If it errors, notify (once per theme) and put the
--- previous theme back, since a broken theme may have half-applied itself.
-local function apply(name)
+-- Go back to a theme from a clean slate. Setting 'background' while another
+-- theme is loaded makes Neovim reload that theme, and light-only themes (e.g.
+-- zellner) then unset colors_name. The next theme then skips its `hi clear`,
+-- so stale highlight groups (like nanquim's) survive. Clearing first avoids it.
+local function reset_to(name, background)
+  vim.cmd.highlight("clear")
+  vim.g.colors_name = nil
+  vim.o.background = background
+  return pcall(vim.cmd.colorscheme, name or "default")
+end
+
+-- Apply a colorscheme with the given 'background' (default: the current one).
+-- Starting from a clean slate means a theme looks the same no matter which
+-- theme was loaded before it: themes with dark and light variants (e.g.
+-- lunaperche) would otherwise inherit the background the previous one set.
+-- If it errors, notify (once per theme) and put the previous theme back,
+-- since a broken theme may have half-applied itself.
+local function apply(name, background)
   local prev_name, prev_bg = vim.g.colors_name, vim.o.background
-  local ok, err = pcall(vim.cmd.colorscheme, name)
+  local ok, err = reset_to(name, background or prev_bg)
   if ok then
     return true
   end
@@ -25,8 +40,7 @@ local function apply(name)
     failed[name] = true
     notify(("failed to load %q: %s"):format(name, err), vim.log.levels.ERROR)
   end
-  vim.o.background = prev_bg
-  pcall(vim.cmd.colorscheme, prev_name or "default")
+  reset_to(prev_name, prev_bg)
   return false
 end
 
@@ -150,7 +164,7 @@ function M.open()
 
   local function preview()
     local name = vim.api.nvim_get_current_line()
-    if name ~= previewed and apply(name) then
+    if name ~= previewed and apply(name, orig.background) then
       previewed = name
     end
   end
@@ -172,12 +186,7 @@ function M.open()
         save(previewed)
       end
     else
-      vim.o.background = orig.background
-      if orig.name then
-        apply(orig.name)
-      else
-        vim.cmd.colorscheme("default")
-      end
+      reset_to(orig.name, orig.background) -- nil name restores "default"
     end
 
     if vim.api.nvim_win_is_valid(win) then
@@ -185,7 +194,10 @@ function M.open()
     end
   end
 
-  vim.api.nvim_create_autocmd("CursorMoved", { group = group, buffer = buf, callback = preview })
+  -- nested: without it, :colorscheme run from this autocmd doesn't fire the
+  -- ColorScheme event, so plugins that rebuild their highlights on it
+  -- (nanquim, lualine, ...) don't update during preview.
+  vim.api.nvim_create_autocmd("CursorMoved", { group = group, buffer = buf, nested = true, callback = preview })
 
   -- Leaving or closing the popup any other way (:q, <C-w>w, ...) is a cancel.
   -- Scheduled because a window can't be closed from inside these events.
