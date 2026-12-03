@@ -8,6 +8,8 @@ local config = {
 local state_file = vim.fn.stdpath("data") .. "/dye.json"
 local failed = {} -- themes that already errored, so we only notify once each
 local popup_win = nil
+local ns = vim.api.nvim_create_namespace("dye")
+local MARKER = "●" -- marks the saved theme in the popup
 
 local function notify(msg, level)
   vim.notify("dye.nvim: " .. msg, level or vim.log.levels.INFO)
@@ -128,17 +130,28 @@ function M.open()
   local orig = { name = vim.g.colors_name, background = vim.o.background }
   local previewed = orig.name -- last theme that applied successfully
 
+  -- Each line: padding, a marker column (● on the saved theme), the name.
+  local saved = load()
+  saved = saved and saved.colorscheme
+  local lines, longest = {}, 0
+  for i, name in ipairs(themes) do
+    lines[i] = " " .. (name == saved and MARKER or " ") .. " " .. name
+    longest = math.max(longest, #name)
+  end
+
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, themes)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  for i, name in ipairs(themes) do
+    if name == saved then
+      -- "Special" exists in every theme, so the marker keeps a color while previewing
+      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 1, { end_col = 1 + #MARKER, hl_group = "Special" })
+    end
+  end
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "dye"
 
-  local longest = 0
-  for _, name in ipairs(themes) do
-    longest = math.max(longest, #name)
-  end
-  local width = math.min(math.max(longest + 4, 30), vim.o.columns - 4)
+  local width = math.min(math.max(longest + 6, 30), vim.o.columns - 4)
   local height = math.max(math.min(#themes, math.floor(vim.o.lines * 0.6)), 1)
 
   local win = vim.api.nvim_open_win(buf, true, {
@@ -163,7 +176,7 @@ function M.open()
   end
 
   local function preview()
-    local name = vim.api.nvim_get_current_line()
+    local name = themes[vim.api.nvim_win_get_cursor(win)[1]]
     if name ~= previewed and apply(name, orig.background) then
       previewed = name
     end
