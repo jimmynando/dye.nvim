@@ -162,11 +162,13 @@ function M.open()
     col = math.floor((vim.o.columns - width) / 2),
     style = "minimal",
     border = "rounded",
-    title = " Dye ",
-    title_pos = "center",
+    title = " dye ",
+    title_pos = "left",
   })
   popup_win = win
   vim.wo[win].cursorline = true
+  -- Same background as the editor (like eina), not the theme's float color
+  vim.wo[win].winhighlight = "NormalFloat:Normal"
 
   for i, name in ipairs(themes) do
     if name == orig.name then
